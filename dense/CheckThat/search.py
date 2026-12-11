@@ -61,10 +61,11 @@ def search_query(searcher, query, metadata, k=100):
         passage_id = entry["passage_id"]
         publication_id = entry["publication_id"]
         result = {
-            "passage_id" : passage_id,
-            "publication_id" : publication_id,
-            "rank" : rank,
-            "score" : score
+            "doc_id": int(pid),
+            "passage_id": passage_id,
+            "publication_id": publication_id,
+            "rank": rank,
+            "score": score
         }
         results.append(result)
     assert all(

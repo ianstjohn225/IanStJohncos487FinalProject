@@ -3,4 +3,6 @@ dense/CheckThat/data/*
 dense/CheckThat/experiments/*
 dense/CheckThat/__pycache__/*
 dense/CheckThat/Retrieval Results/*
+dense/CheckThat/Generation Results/*
+dense/CheckThat/Evidence Results/*
 dense/__pycache__/*
