@@ -3,6 +3,7 @@ precision@5 partial, precision@5 relevant, MRR partial, MRR relevant"""
 import pytrec_eval
 import argparse
 import os
+from pathlib import Path
 
 def load_qrels(qrel_path):
     qrels = {}
@@ -147,6 +148,21 @@ if __name__ == "__main__":
     parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
 
     args = parser.parse_args()
+    qrel_name = Path(args.qrels).stem
+    run_name = Path(args.run).stem
+
+    qrel_split = Path(args.qrels).stem.removesuffix("_qrels")
+
+    run_name = Path(args.run).stem
+    run_split = run_name.removeprefix(
+        "CheckThat_publication_dense_"
+    ).split("_ql", 1)[0]
+    # if qrel_split != run_split:
+    #     raise ValueError(
+    #         f"Dataset split mismatch: qrels are {qrel_split}, "
+    #         f"but retrieval results are {run_split}."
+    #     )
+
     qrels = load_qrels(args.qrels)
     ranked_run = load_ranked_run(args.run)
 

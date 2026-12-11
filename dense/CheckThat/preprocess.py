@@ -2,10 +2,7 @@
 import argparse
 import json
 import csv
-import re
-import random
 from transformers import AutoTokenizer
-from collections import Counter
 from pathlib import Path
 from tqdm import tqdm
 
@@ -15,7 +12,7 @@ def load_publications(file_path):
         data = json.load(file)
     return data
 
-def process_publication(publication, tokenizer, chunk_size=220, overlap=40):
+def process_publication(publication, tokenizer, chunk_size=220, overlap=40, max_content_tokens=253):
     records = []
     publication_id = str(publication["pubkey"])
     title = publication.get("title") or ""
@@ -24,7 +21,7 @@ def process_publication(publication, tokenizer, chunk_size=220, overlap=40):
     text = normalize_text(text)
     if not text:
         return records
-    passages = split_article(text, tokenizer, chunk_size=chunk_size, overlap=overlap)
+    passages = split_article(text, tokenizer, chunk_size=chunk_size, overlap=overlap, max_content_tokens=max_content_tokens)
     for passage_index, passage in enumerate(passages):
         passage_id = f"{publication_id}_{passage_index}"
         record = {
@@ -39,8 +36,7 @@ def normalize_text(text):
     words = text.split()
     return " ".join(words)
 
-
-def split_article(text, tokenizer, chunk_size=150, overlap=30, max_content_tokens=253):
+def split_article(text, tokenizer, chunk_size=220, overlap=40, max_content_tokens=253):
     passages = []
 
     if chunk_size <= 0 or not 0 <= overlap < chunk_size:
@@ -81,54 +77,7 @@ def split_article(text, tokenizer, chunk_size=150, overlap=30, max_content_token
             break
     return passages
 
-def process_article(file_path, tokenizer, chunk_size=150, overlap=30):
-    records = []
-    # if not is_premise_article(file_path):
-    #     return records
-    fragments = load_publications(file_path)
-    if not fragments:
-        return records
-    text = fragments
-    if not text:
-        return records
-    passages = split_article(text, tokenizer, chunk_size=chunk_size, overlap=overlap)
-    article_id = file_path.stem
-    claim_id = article_id.split("_")[0]
-    for passage_index, passage in enumerate(passages):
-        passage_id = f"{article_id}_{passage_index}"
-        record = {
-            "passage_id": passage_id,
-            "article_id": article_id,
-            "claim_id": claim_id,
-            "text": passage
-        }
-        records.append(record)
-    return records
-
-def process_paper(paper, collection, metadata, max_paragarphs):
-    paper_id = paper.get("paper_id")
-    paragraphs = paper.get("paragraphs", {})
-    for paragraph_id, paragraph_text in paragraphs.items():
-        if len(collection) >= max_paragarphs:
-            break
-        paragraph_text = normalize_text(paragraph_text)      
-        if paragraph_text != "":
-            collection.append(paragraph_text)
-            metadata.append({
-                "paragraph_id" : paragraph_id,
-                "paper_id" : paper_id
-            })
-
-def build_collection(data_dir, max_paragraphs=None):
-    collection = []
-    metadata = []
-    json_files = sorted(Path(data_dir).glob("*.json"))
-    for file_path in json_files:
-        paper = load_publications(file_path)
-        process_paper(paper, collection, metadata, max_paragraphs)
-    return collection, metadata
-
-def build_full_collection(publication_path, collection_path, metadata_path, tokenizer, chunk_size=220, overlap=40, sample_size=None):
+def build_full_collection(publication_path, collection_path, metadata_path, tokenizer, chunk_size=220, overlap=40, sample_size=None, max_content_tokens=253):
     publications = load_publications(publication_path)
     if sample_size is not None:
         if sample_size < 0:
@@ -145,7 +94,8 @@ def build_full_collection(publication_path, collection_path, metadata_path, toke
                     publication,
                     tokenizer,
                     chunk_size=chunk_size,
-                    overlap=overlap
+                    overlap=overlap,
+                    max_content_tokens=max_content_tokens
                 )
                 for record in records:
                     passage_text = normalize_text(record["text"])      
@@ -160,29 +110,41 @@ def build_full_collection(publication_path, collection_path, metadata_path, toke
                         doc_id += 1
     return doc_id
 
-def save_collection(collection, output_path):
-    with open (output_path, "w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file, delimiter="\t")
-        for index, paragraph in enumerate(collection):
-            writer.writerow([index, paragraph])
-
-def save_metadata(metadata, output_path):
-    with open(output_path, "w", encoding="utf-8") as file:
-        json.dump(metadata, file, indent=2)
-
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Perform search using ColBERT")
+    parser = argparse.ArgumentParser(description="Preprocess publications for ColBERT indexing")
         
     parser.add_argument("--data_dir", "-d", default="../../dataset/CheckThat/collection_data.json", help="Path to folder conatining .json file ")
     parser.add_argument("--collection_path", default="data/collection.tsv", help="Path for the collections output")
     parser.add_argument("--metadata_path", default="data/metadata.jsonl", help="Path to the metadata .jsonl output")
+    parser.add_argument("--chunk_size", type=int, default=150, help="Target number of content tokens per passage")
+    parser.add_argument("--overlap", type=int, default=40, help="Number of overlapping tokens between passages")
+    parser.add_argument("--doc_maxlen", type=int, default=256, help="Maximum ColBERT document sequence length")
+    parser.add_argument("--sample_size", type=int, default=None, help="Number of publications to process")
 
     args = parser.parse_args()
 
     data_dir = args.data_dir
     collection_path = args.collection_path
     metadata_path = args.metadata_path
+    max_content_tokens = args.doc_maxlen - 3
+
+    if not 4 <= args.doc_maxlen <= 512:
+        parser.error("Document maximum length must be between 4 and 512")
+
+    if not 0 < args.chunk_size <= max_content_tokens:
+        parser.error("Chunk size must fit within the maximum content length")
+
+    if not 0 <= args.overlap < args.chunk_size:
+        parser.error("Overlap must be nonnegative and smaller than chunk size")
 
     tokenizer = AutoTokenizer.from_pretrained("colbert-ir/colbertv2.0", use_fast=True, clean_up_tokenization_spaces=False)
 
-    build_full_collection(data_dir, collection_path, metadata_path, tokenizer)
+    total_passages = build_full_collection(data_dir, collection_path, metadata_path, tokenizer, chunk_size=args.chunk_size, 
+                                           overlap=args.overlap, sample_size=args.sample_size, max_content_tokens=max_content_tokens)
+    print("\nCollection statistics:")
+    print("Chunk size:", args.chunk_size)
+    print("Overlap:", args.overlap)
+    print("Stride:", args.chunk_size - args.overlap)
+    print("Document maximum length:", args.doc_maxlen)
+    print("Maximum content tokens:", max_content_tokens)
+    print("Total passages:", total_passages)
