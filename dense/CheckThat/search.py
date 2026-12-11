@@ -5,6 +5,8 @@ import json
 import csv
 from colbert import Searcher
 from colbert.infra import Run, RunConfig, ColBERTConfig
+from tqdm import tqdm
+from pathlib import Path
 
 def load_metadata(metadata_path):
     metadata = []
@@ -26,31 +28,29 @@ def load_queries(query_path):
             queries[query_id] = query_text
     return queries
 
-def load_searcher(index_name):
-    search_config = ColBERTConfig()
+def load_searcher(index_name, query_maxlen=96):
+    search_config = ColBERTConfig(query_maxlen=query_maxlen)
     return Searcher(index = index_name, config = search_config)
 
-def aggregate_papers(paragraph_results, k=100):
-    paper_scores = {}
-    for entry in paragraph_results:
-        paper_id = entry["paper_id"]
+def aggregate_publications(passage_results, k=5):
+    publication_scores = {}
+    for entry in passage_results:
+        publication_id = entry["publication_id"]
         score = entry["score"]
-        if paper_id not in paper_scores:
-            paper_scores[paper_id] = score
+        if publication_id not in publication_scores:
+            publication_scores[publication_id] = score
         else:
-            paper_scores[paper_id] = max(paper_scores[paper_id], score)
-    sorted_papers = sorted(paper_scores.items(), key=lambda item: item[1], reverse=True)
-    ranked_papers = []
-    for rank, (paper_id, score) in enumerate(sorted_papers[:k], start=1):
-        paper_rank = {
-            "paper_id" : paper_id,
+            publication_scores[publication_id] = max(publication_scores[publication_id], score)
+    sorted_publications = sorted(publication_scores.items(), key=lambda item: item[1], reverse=True)
+    ranked_publications = []
+    for rank, (publication_id, score) in enumerate(sorted_publications[:k], start=1):
+        publication_rank = {
+            "publication_id" : publication_id,
             "rank" : rank,
             "score" : score
         }
-        ranked_papers.append(paper_rank)
-    return ranked_papers
-
-    
+        ranked_publications.append(publication_rank)
+    return ranked_publications    
 
 def search_query(searcher, query, metadata, k=100):
     pids, ranks, scores = searcher.search(query, k=k)
@@ -58,11 +58,11 @@ def search_query(searcher, query, metadata, k=100):
     for pid, rank, score in zip(pids, ranks, scores):
         assert 0 <= pid < len(metadata)
         entry = metadata[pid]
-        paragraph_id = entry["paragraph_id"]
-        paper_id = entry["paper_id"]
+        passage_id = entry["passage_id"]
+        publication_id = entry["publication_id"]
         result = {
-            "paragraph_id" : paragraph_id,
-            "paper_id" : paper_id,
+            "passage_id" : passage_id,
+            "publication_id" : publication_id,
             "rank" : rank,
             "score" : score
         }
@@ -73,20 +73,25 @@ def search_query(searcher, query, metadata, k=100):
     )
     return results
 
-def search_queries(queries, index_name, metadata_path, candidate_k=1000, k=100):
-    run_config = RunConfig(nranks=1, experiment="dense_retrieval")
+def search_queries(queries, index_name, metadata_path, candidate_k=100, k=5, query_maxlen=96):
+    run_config = RunConfig(nranks=1, experiment="checkthat_dense")
     with Run().context(run_config):
-        searcher = load_searcher(index_name)
+        searcher = load_searcher(index_name, query_maxlen)
+        print("Query max length:", searcher.config.query_maxlen)
+        print("Document max length:", searcher.config.doc_maxlen)
+        print("Candidate depth:", candidate_k)
+        print("Publications returned:", k)
         metadata = load_metadata(metadata_path)
-        paragraph_results = {}
-        paper_results = {}
-        for query_id, query_text in queries.items():
-            candidates = search_query(searcher, query_text, metadata, candidate_k)            
-            paragraph_results[query_id] = candidates[:k]
-            paper_results[query_id] = aggregate_papers(candidates, k)
-        return paragraph_results, paper_results
+        publication_results = {}    
+        for query_id, query_text in tqdm(queries.items(), desc="Searching queries"):
+            candidates = search_query(searcher, query_text, metadata, candidate_k) 
+            publication_results[query_id] = aggregate_publications(candidates, k)
+            if len(publication_results[query_id]) < k:
+                print(f"Warning: Query {query_id} returned fewer than {k} publications")
+        return publication_results
 
-def save_trec_results(all_results, output_path, run_id, id_field = "paragraph_id"):
+def save_trec_results(all_results, output_path, run_id, id_field="publication_id"):
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", newline = "", encoding = "utf-8") as file:
         writer = csv.writer(file, delimiter = "\t")
         for query_id, results in all_results.items():
@@ -97,24 +102,31 @@ def save_trec_results(all_results, output_path, run_id, id_field = "paragraph_id
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Perform search using ColBERT")
     
-    parser.add_argument("--query_path", "-q", default="/mnt/netstore1_datasets/IR26/Study.json", help="Path to .json file containing queries")
-    parser.add_argument("--index_name", "-i", default="colbert_full", help="Name of the model index")
-    parser.add_argument("--metadata_path", default="data/metadata_full.jsonl", help="Path to the metadata .jsonl file")
-    parser.add_argument("--candidate_k", default=1000, help="Number of initially retrieved paragraphs")
-    parser.add_argument("--k", default=100, help="Number of returned paragraphs/papers")
+    parser.add_argument("--query_path", "-q", default="data/en_dev_queries.json", help="Path to .json file containing queries")
+    parser.add_argument("--index_name", "-i", default="checkthat_colbertv2", help="Name of the model index")
+    parser.add_argument("--metadata_path", default="data/metadata.jsonl", help="Path to the metadata .jsonl file")
+    parser.add_argument("--candidate_k", type=int, default=100, help="Number of initially retrieved paragraphs")
+    parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
+    parser.add_argument("--query_maxlen", type=int, default=96, help="Max length of a query")
+    parser.add_argument("--sample_size", type=int, default=None, help="Number of queries to search for testing")
 
     args = parser.parse_args()
     assert(args.candidate_k > args.k), "Candidate_k must be greater than K"
     queries = load_queries(args.query_path)
-    print("Queries loaded:", len(queries)) 
-    query_filename = os.path.basename(args.query_path)
-    query_name = os.path.splitext(query_filename)[0].lower()
-    assert query_name in ("study", "test"), "Query file must be Study.json or Test.json"
+    if args.sample_size is not None:
+        if args.sample_size <= 0:
+            parser.error("Sample size must be positive")
 
-    paragraph_results, paper_results = search_queries(queries, args.index_name, args.metadata_path, args.candidate_k, args.k)
+        queries = dict(list(queries.items())[:args.sample_size])
+    print("Queries loaded:", len(queries))    
+    query_name = Path(args.query_path).stem.lower()
+    query_name = query_name.removesuffix("_queries")
+    if args.sample_size is not None:
+        query_name += f"_sample{args.sample_size}"
 
-    paragraph_output = f"Retrieval Results/WOMM_paragraph_dense_{query_name}.tsv"
-    paper_output = f"Retrieval Results/WOMM_paper_dense_{query_name}.tsv"
+    publication_results = search_queries(queries, args.index_name, args.metadata_path, args.candidate_k, args.k, query_maxlen=args.query_maxlen)
 
-    save_trec_results(paragraph_results, paragraph_output, "colbertv2", id_field="paragraph_id")
-    save_trec_results(paper_results, paper_output, "colbertv2", id_field="paper_id")
+    publication_output = (f"Retrieval Results/CheckThat_publication_dense_{query_name}.tsv")
+
+    save_trec_results(publication_results, publication_output, "colbertv2", id_field="publication_id")
+    

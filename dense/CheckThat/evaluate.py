@@ -37,7 +37,6 @@ def load_ranked_run(run_path):
             query_id = fields[0]
             document_id = fields[2]
             rank = int(fields[3])
-            score = float(fields[4])
             ranked_run.setdefault(query_id, [])
             entry = {"document_id": document_id, "rank": rank}
             ranked_run[query_id].append(entry)
@@ -55,7 +54,7 @@ def binarize_qrels(qrels, threshold):
                 binary_qrels[query_id][document_id] = 0
     return binary_qrels
 
-def reciprocal_rank(qrels, ranked_run, threshold):
+def reciprocal_rank(qrels, ranked_run, threshold=1, k=5):
     reciprocal_ranks = {}
     for query_id in qrels:
         reciprocal_ranks[query_id] = 0.0
@@ -64,31 +63,27 @@ def reciprocal_rank(qrels, ranked_run, threshold):
         for entry in ranked_documents:
             document_id = entry["document_id"]
             rank = entry["rank"]
+            if rank > k:
+                break
             grade = qrels[query_id].get(document_id, 0)
             if grade >= threshold:
                 reciprocal_ranks[query_id] = 1.0 / rank
                 break
     return reciprocal_ranks
 
-def evaluate_run(qrels, run, ranked_run):
-    metrics = {"ndcg", "ndcg_cut_5", "P_10"}
-    evaluator = pytrec_eval.RelevanceEvaluator(qrels, metrics)
-    results = evaluator.evaluate(run)    
-    binary_qrels_1 = binarize_qrels(qrels, 1)
-    binary_qrels_2 = binarize_qrels(qrels, 2)
-    metrics_2 = {"P_5"}
-    evaluator_1 = pytrec_eval.RelevanceEvaluator(binary_qrels_1, metrics_2)
-    evaluator_2 = pytrec_eval.RelevanceEvaluator(binary_qrels_2, metrics_2)
-    results_1 = evaluator_1.evaluate(run)
-    results_2 = evaluator_2.evaluate(run)
-    rr_partial = reciprocal_rank(qrels, ranked_run, threshold=1)
-    rr_relevant = reciprocal_rank(qrels, ranked_run, threshold=2)
-    for query_id in results:
-        results[query_id]["P_5_partial"] = results_1[query_id]["P_5"]
-        results[query_id]["P_5_relevant"] = results_2[query_id]["P_5"]
-        results[query_id]["MRR_partial"] = rr_partial[query_id]
-        results[query_id]["MRR_relevant"] = rr_relevant[query_id]
-    return results
+def evaluate_run(qrels, ranked_run, k=5):
+    rr = reciprocal_rank(qrels, ranked_run, threshold=1, k=k)
+    if not rr:
+        raise ValueError("No judged queries available for evaluation")
+    mrr = sum(rr.values()) / len(rr)
+    hit_at_1 = sum(value == 1.0 for value in rr.values()) / len(rr)
+    hit_at_k = sum(value > 0 for value in rr.values()) / len(rr)
+    metrics = {
+        f"MRR@{k}": mrr,
+        "Hit@1": hit_at_1,
+        f"Hit@{k}": hit_at_k
+    }
+    return metrics
 
 def average_metrics(results):
     averages = {}
@@ -101,42 +96,65 @@ def average_metrics(results):
 
     return averages
 
+def validate_run(qrels, ranked_run, k=5):
+    if k <= 0:
+        raise ValueError("Retrieval depth k must be a positive integer")
+    judged_queries = set(qrels)
+    retrieved_queries = set(ranked_run)
+    missing_queries = judged_queries - retrieved_queries
+    unexpected_queries = retrieved_queries - judged_queries
+    print("Judged queries:", len(judged_queries))
+    print("Retrieved queries:", len(retrieved_queries))
+    print("Missing queries:", len(missing_queries))
+    print("Unexpected queries:", len(unexpected_queries))
+    if missing_queries:
+        print(
+            f"Warning: {len(missing_queries)} missing queries "
+            "will receive a reciprocal rank of zero."
+        )
+    if unexpected_queries:
+        raise ValueError("Run contains unexpected query IDs")
+    expected_ranks = list(range(1, k + 1))
+    for query_id, documents in ranked_run.items():
+        if len(documents) != k:
+            raise ValueError(
+                f"Query {query_id} returned {len(documents)} "
+                f"publications; expected {k}"
+            )
+        document_ids = [entry["document_id"] for entry in documents]
+        unique_documents = set(document_ids)
+        if len(document_ids) != len(unique_documents):
+            raise ValueError(
+                f"Query {query_id} contains duplicate publications: "
+                f"{len(document_ids)} retrieved, "
+                f"{len(unique_documents)} unique."
+            )
+        ranks = [entry["rank"] for entry in documents]
+        if sorted(ranks) != expected_ranks:
+            raise ValueError(
+                f"Query {query_id} contains invalid retrieval ranks: "
+                f"Expected {expected_ranks}, but received {ranks}."
+            )
+    print("Retrieval structure validation passed.")
+        
+
 if __name__ == "__main__":
     
     parser = argparse.ArgumentParser(description="Perform search using ColBERT")
         
-    parser.add_argument("--qrels", "-d", default="/mnt/netstore1_datasets/IR26/Study_paper_qrel.tsv", help="Path to qrel of evaluated documents")
-    parser.add_argument("--run", default="Retrieval Results/WOMM_paper_dense_study.tsv", help="Path to .tsv with results from the search queries")
+    parser.add_argument("--qrels", "-d", default="data/en_dev_qrels.tsv", help="Path to qrel of evaluated documents")
+    parser.add_argument("--run", default="Retrieval Results/CheckThat_publication_dense_en_dev.tsv", help="Path to .tsv with results from the search queries")
+    parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
 
     args = parser.parse_args()
-    qrels_arg = args.qrels
-    run_arg = args.run
+    qrels = load_qrels(args.qrels)
+    ranked_run = load_ranked_run(args.run)
 
-    qrel_filename = os.path.basename(args.qrels)
-    run_filename = os.path.basename(args.run)
+    validate_run(qrels, ranked_run, k=args.k)
 
-    if "paragraph" in qrel_filename.lower():
-        qrel_type = "paragraph"
-    elif "paper" in qrel_filename.lower():
-        qrel_type = "paper"
-    else:
-        raise ValueError("Unknown qrel retrieval type")
-    
-    if "paragraph" in run_filename.lower():
-        run_type = "paragraph"
-    elif "paper" in run_filename.lower():
-        run_type = "paper"
-    else:
-        raise ValueError("Unknown run retrieval type")
-    
-    assert qrel_type == run_type, f"Mismatch: qrels are {qrel_type}, but run is {run_type}"
+    metrics = evaluate_run(qrels, ranked_run, k=args.k)
 
-    qrels = load_qrels(qrels_arg)
-    run = load_run(run_arg)
-    ranked_run = load_ranked_run(run_arg)
+    print("\nCheckThat! Publication Retrieval Metrics:")
 
-    results = evaluate_run(qrels, run, ranked_run)
-    averages = average_metrics(results)
-    print(f"{qrel_type.capitalize()} Retrieval Metrics:")
-    for metric, value in averages.items():
+    for metric, value in metrics.items():
         print(f"{metric}: {value:.4f}")

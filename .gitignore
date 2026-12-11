@@ -2,4 +2,5 @@ dataset/*
 dense/CheckThat/data/*
 dense/CheckThat/experiments/*
 dense/CheckThat/__pycache__/*
+dense/CheckThat/Retrieval Results/*
 dense/__pycache__/*
