@@ -179,12 +179,12 @@ def save_answers(all_answers, output_path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate evidence-grounded scientific answers")
 
-    parser.add_argument("--evidence_path", default="Evidence Results/en_dev_sample5.json", help="Path to the retrieved evidence JSON file")
+    parser.add_argument("--evidence_path", default="Evidence Results/en_dev_evidence.json", help="Path to the retrieved evidence JSON file")
     parser.add_argument("--max_new_tokens", type=int, default=512, help="Maximum number of tokens generated per answer")
     parser.add_argument("--model_name", default="Qwen/Qwen2.5-3B-Instruct", help="Name of the LLM model")
     parser.add_argument("--device", default="cuda", help="Device")
     parser.add_argument("--sample_size", type=int, default=None, help="Optional sample size for tests")
-    parser.add_argument("--output_path", default=None, help="Path to the saved output")
+    parser.add_argument("--output_path", default="Generation Results/en_dev_answers.json", help="Path to the saved output")
     args = parser.parse_args()
 
     if args.max_new_tokens <= 0:

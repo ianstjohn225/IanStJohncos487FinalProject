@@ -140,13 +140,13 @@ if __name__ == "__main__":
         
     parser.add_argument("--query_path", "-q", default="data/en_dev_queries.json", help="Path to .json file containing queries")
     parser.add_argument("--index_name", "-i", default="checkthat_colbertv2_cs150", help="Name of the model index")
-    parser.add_argument("--metadata_path", default="data/metadata_cs150.jsonl", help="Path to the metadata .jsonl file")
+    parser.add_argument("--metadata_path", default="data/metadata.jsonl", help="Path to the metadata .jsonl file")
     parser.add_argument("--candidate_k", type=int, default=50, help="Number of initially retrieved paragraphs")
     parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
     parser.add_argument("--query_maxlen", type=int, default=64, help="Max length of a query")
     parser.add_argument("--sample_size", type=int, default=None, help="Number of queries to search for testing")
-    parser.add_argument("--collection_path", default="data/collection_cs150.tsv", help="Path to the indexed passage collection")
-    parser.add_argument("--output_path", default=None, help="Path to save retrieved evidence")
+    parser.add_argument("--collection_path", default="data/collection.tsv", help="Path to the indexed passage collection")
+    parser.add_argument("--output_path", default="Evidence Results/en_dev_evidence.json", help="Path to save retrieved evidence")
 
     args = parser.parse_args()
     queries = load_queries(args.query_path)

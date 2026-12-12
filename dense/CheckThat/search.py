@@ -110,7 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
     parser.add_argument("--query_maxlen", type=int, default=64, help="Max length of a query")
     parser.add_argument("--sample_size", type=int, default=None, help="Number of queries to search for testing")
-
+    
     args = parser.parse_args()
     assert(args.candidate_k > args.k), "Candidate_k must be greater than K"
     queries = load_queries(args.query_path)
@@ -127,14 +127,14 @@ if __name__ == "__main__":
 
     publication_results = search_queries(queries, args.index_name, args.metadata_path, args.candidate_k, args.k, query_maxlen=args.query_maxlen)
 
-    # publication_output = (f"Retrieval Results/CheckThat_publication_dense_{query_name}.tsv")
-    publication_output = (
-        f"Retrieval Results/"
-        f"CheckThat_publication_dense_{query_name}"
-        f"_ql{args.query_maxlen}"
-        f"_ck{args.candidate_k}"
-        f"_{args.index_name}.tsv"
-    )
+    publication_output = (f"Retrieval Results/{query_name}_colbert.tsv")
+    # publication_output = (
+    #     f"Retrieval Results/"
+    #     f"CheckThat_publication_dense_{query_name}"
+    #     f"_ql{args.query_maxlen}"
+    #     f"_ck{args.candidate_k}"
+    #     f"_{args.index_name}.tsv"
+    # )
 
     save_trec_results(publication_results, publication_output, "colbertv2", id_field="publication_id")
     

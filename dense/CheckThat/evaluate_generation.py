@@ -233,9 +233,9 @@ def save_evaluation(results, averages, output_path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate evidence-grounded scientific answers")
 
-    parser.add_argument("--answer_path", default="Generation Results/en_dev_sample5.json", help="Path to the generated answers JSON file")
+    parser.add_argument("--answer_path", default="Generation Results/en_dev_answers.json", help="Path to the generated answers JSON file")
     parser.add_argument("--max_words", type=int, default=150, help="The max number of words")
-    parser.add_argument("--output_path", default=None, help="Path to save retrieved evidence")
+    parser.add_argument("--output_path", default="Evaluation Results/en_dev_evaluation.json", help="Path to save retrieved evidence")
 
     args = parser.parse_args()
 

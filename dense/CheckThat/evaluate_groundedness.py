@@ -505,13 +505,13 @@ def save_groundedness_results(results, aggregates, output_path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate scientific answer groundedness using NLI")
 
-    parser.add_argument("--answer_path", default="Generation Results/en_dev_sample5.json", help="Path to the generated answers JSON file")
+    parser.add_argument("--answer_path", default="Generation Results/en_dev_answers.json", help="Path to the generated answers JSON file")
     parser.add_argument("--model_name", default="MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli", help="Name of NLI Model")
     parser.add_argument("--device", default="cuda", help="The name of the device")
     parser.add_argument("--threshold", type=float, default=0.8, help="Minimum NLI confidence for accepting evidence support")
     parser.add_argument("--max_length", type=int, default=512, help=" ")
     parser.add_argument("--sample_size", type=int, default=None, help=" ")
-    parser.add_argument("--output_path", default=None, help=" ")
+    parser.add_argument("--output_path", default="Groundedness Results/en_dev_groundedness.json", help=" ")
 
     args = parser.parse_args()
 

@@ -144,7 +144,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Perform search using ColBERT")
         
     parser.add_argument("--qrels", "-d", default="data/en_dev_qrels.tsv", help="Path to qrel of evaluated documents")
-    parser.add_argument("--run", default="Retrieval Results/CheckThat_publication_dense_en_dev.tsv", help="Path to .tsv with results from the search queries")
+    parser.add_argument("--run", default="Retrieval Results/en_dev_colbert.tsv", help="Path to .tsv with results from the search queries")
     parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
 
     args = parser.parse_args()
