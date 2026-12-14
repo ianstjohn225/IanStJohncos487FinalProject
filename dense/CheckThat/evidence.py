@@ -8,6 +8,7 @@ from search import (
     load_metadata,
     load_queries,
     load_searcher,
+    adaptive_search,
     search_query
 )
 from colbert.infra import Run, RunConfig
@@ -70,16 +71,26 @@ def retrieve_evidence(
     collection_path,
     candidate_k=50,
     k=5,
-    query_maxlen=64):
-
+    query_maxlen=64,
+    max_candidate_k=500
+):
     if k <= 0:
-        raise ValueError("Number of evidence passages must be positive")
+        raise ValueError(
+            "Number of evidence passages must be positive"
+        )
 
     if candidate_k < k:
         raise ValueError(
             "Candidate depth must be at least the number "
             "of requested evidence passages"
         )
+
+    if max_candidate_k < candidate_k:
+        raise ValueError(
+            "Maximum candidate depth must be at least "
+            "the initial candidate depth"
+        )
+
     collection = load_collection(collection_path)
     metadata = load_metadata(metadata_path)
 
@@ -89,6 +100,7 @@ def retrieve_evidence(
             f"{len(collection)} passages and "
             f"{len(metadata)} metadata records."
         )
+
     run_config = RunConfig(
         nranks=1,
         experiment="checkthat_dense"
@@ -96,30 +108,67 @@ def retrieve_evidence(
 
     with Run().context(run_config):
         searcher = load_searcher(index_name, query_maxlen)
+
         all_evidence = []
+
         for query_id, query_text in tqdm(
             queries.items(),
-            desc="Retrieving evidence"):
-            candidates = search_query(
-                searcher,
-                query_text,
-                metadata,
-                k=candidate_k)
-            evidence = select_evidence(
-                candidates,
-                collection,
-                k=k)
-            if len(evidence) < k:
-                tqdm.write(
-                    f"Warning: Query {query_id} returned only "
-                    f"{len(evidence)} evidence passages."
+            desc="Retrieving evidence"
+        ):
+            # Reset candidate depth for each query
+            current_k = candidate_k
+
+            # Adaptive candidate retrieval
+            while True:
+                candidates = search_query(
+                    searcher,
+                    query_text,
+                    metadata,
+                    k=current_k
                 )
+
+                evidence = select_evidence(
+                    candidates,
+                    collection,
+                    k=k
+                )
+
+                # Enough distinct evidence passages found
+                if len(evidence) >= k:
+                    break
+
+                # Maximum candidate depth reached
+                if current_k >= max_candidate_k:
+                    raise ValueError(
+                        f"Query {query_id} returned only "
+                        f"{len(evidence)} evidence passages "
+                        f"at candidate depth {current_k}."
+                    )
+
+                # Increase candidate depth
+                previous_k = current_k
+
+                current_k = min(
+                    current_k * 2,
+                    max_candidate_k
+                )
+
+                tqdm.write(
+                    f"Query {query_id}: Only "
+                    f"{len(evidence)} evidence passages "
+                    f"at candidate depth {previous_k}. "
+                    f"Increasing depth to {current_k}."
+                )
+
+            # Construct the evidence record
             record = {
                 "query_id": query_id,
                 "query": query_text,
                 "evidence": evidence
             }
+
             all_evidence.append(record)
+
         return all_evidence
 
 def save_evidence(all_evidence, output_path):
@@ -147,6 +196,12 @@ if __name__ == "__main__":
     parser.add_argument("--sample_size", type=int, default=None, help="Number of queries to search for testing")
     parser.add_argument("--collection_path", default="data/collection.tsv", help="Path to the indexed passage collection")
     parser.add_argument("--output_path", default="Evidence Results/en_dev_evidence.json", help="Path to save retrieved evidence")
+    parser.add_argument(
+    "--max_candidate_k",
+    type=int,
+    default=500,
+    help="Maximum candidate depth for adaptive retrieval"
+)
 
     args = parser.parse_args()
     queries = load_queries(args.query_path)
@@ -169,7 +224,8 @@ if __name__ == "__main__":
         args.collection_path,
         candidate_k=args.candidate_k,
         k=args.k,
-        query_maxlen=args.query_maxlen
+        query_maxlen=args.query_maxlen,
+        max_candidate_k=args.max_candidate_k
     )
     query_name = Path(args.query_path).stem
     query_name = query_name.removesuffix("_queries")

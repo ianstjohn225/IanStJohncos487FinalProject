@@ -3,6 +3,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python}"
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-3}"
+query_file=""
+run_name=""
+skip_qrels=0
+reuse_index=0
 
 usage() {
     cat <<'HELP'
@@ -24,9 +29,14 @@ Commands:
 
 Options (before command):
   --gpu DEVICES          Set CUDA_VISIBLE_DEVICES (e.g. 3 or 0,1,2,3)
+  --queries FILE        Run all stages for this raw query JSON
+  --run-name NAME       Override output filename prefix
+  --reuse-index         Skip publication preprocessing and indexing
+  --skip-qrels          Skip retrieval evaluation (requires query preprocessing support)
   -h, --help             Show this message
 
 Examples:
+  ./run.sh --gpu 3 --queries ../../dataset/CheckThat/final_en_test.json --reuse-index
   ./run.sh preprocess --help
   ./run.sh --gpu 0,1,2,3 index --index_name checkthat_colbertv2
   ./run.sh --gpu 3 search --query_maxlen 64 --candidate_k 50 --k 5
@@ -42,6 +52,12 @@ HELP
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --queries|--run-name)
+            if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then echo "Error: $1 requires a value." >&2; exit 2; fi
+            if [[ "$1" == --queries ]]; then query_file="$2"; else run_name="$2"; fi
+            shift 2 ;;
+        --reuse-index) reuse_index=1; shift ;;
+        --skip-qrels) skip_qrels=1; shift ;;
         --gpu)
             if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
                 echo 'Error: --gpu requires a GPU ID or comma-separated IDs.' >&2
@@ -73,6 +89,17 @@ case "$command" in
     *) printf 'Error: Unknown command: %s\n' "$command" >&2; usage >&2; exit 2 ;;
 esac
 
+if [[ "$command" != all && ( -n "$query_file" || -n "$run_name" || "$reuse_index" == 1 || "$skip_qrels" == 1 ) ]]; then
+    echo 'Error: pipeline options require the all command.' >&2; exit 2
+fi
+if [[ -n "$query_file" ]]; then
+    if [[ "$query_file" != /* ]]; then query_file="$PWD/$query_file"; fi
+    if [[ ! -f "$query_file" ]]; then printf 'Error: Query file not found: %s\n' "$query_file" >&2; exit 2; fi
+    run_name="${run_name:-$(basename -- "$query_file" .json)}"
+    if [[ ! "$run_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then echo 'Error: Invalid run name.' >&2; exit 2; fi
+elif [[ -n "$run_name" || "$skip_qrels" == 1 ]]; then
+    echo 'Error: --run-name and --skip-qrels require --queries.' >&2; exit 2
+fi
 cd -- "$SCRIPT_DIR"
 
 CONDA_ENV_NAME="${CONDA_ENV_NAME:-colbert310}"
@@ -102,6 +129,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Check whether the required Conda environment exists.
+if ! "$conda_bin" env list | awk '{print $1}' | grep -qx "$CONDA_ENV_NAME"; then
+    echo "Error: Conda environment '$CONDA_ENV_NAME' does not exist."
+    echo "Create the environment using:"
+    echo "conda env create -f ../../environment.yml"
+    exit 1
+fi
 
 # Conda hooks may reference unset shell variables (e.g. PS1).
 set +u
@@ -137,9 +172,29 @@ if [[ "$command" == all ]]; then
             exit 1
         fi
     done
-    for stage in "${stages[@]}"; do
-        run_stage "$stage"
-    done
+    if [[ -n "$query_file" ]]; then
+        queries="data/${run_name}_queries.json"
+        qrels="data/${run_name}_qrels.tsv"
+        retrieval="Retrieval Results/${run_name}_colbert.tsv"
+        evidence="Evidence Results/${run_name}_evidence.json"
+        answers="Generation Results/${run_name}_answers.json"
+        if [[ "$reuse_index" == 0 ]]; then run_stage preprocess.py; fi
+        run_stage preprocess_queries.py --query_path "$query_file" --queries_output "$queries" --qrels_output "$qrels"
+        if [[ "$reuse_index" == 0 ]]; then run_stage index.py; fi
+        run_stage search.py --query_path "$queries" --output_path "$retrieval"
+        if [[ "$skip_qrels" == 0 ]]; then
+            run_stage evaluate.py --qrels "$qrels" --run "$retrieval"
+        fi
+        run_stage evidence.py --query_path "$queries" --output_path "$evidence"
+        run_stage generate.py --evidence_path "$evidence" --output_path "$answers"
+        run_stage evaluate_generation.py --answer_path "$answers" --output_path "Evaluation Results/${run_name}_evaluation.json"
+        run_stage evaluate_groundedness.py --answer_path "$answers" --output_path "Groundedness Results/${run_name}_groundedness.json"
+    else
+        for stage in "${stages[@]}"; do
+            if [[ "$reuse_index" == 1 && ( "$stage" == preprocess.py || "$stage" == index.py ) ]]; then continue; fi
+            run_stage "$stage"
+        done
+    fi
     echo 'All pipeline stages completed successfully.'
 else
     run_stage "$script" "$@"

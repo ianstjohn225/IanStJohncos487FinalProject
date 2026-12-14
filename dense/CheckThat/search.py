@@ -53,7 +53,14 @@ def aggregate_publications(passage_results, k=5):
     return ranked_publications    
 
 def search_query(searcher, query, metadata, k=100):
-    pids, ranks, scores = searcher.search(query, k=k)
+    pids, ranks, scores = adaptive_search(
+        searcher,
+        query,
+        metadata,
+        k=k,
+        candidate_k=k,
+        max_candidate_k=500
+    )
     results = []
     for pid, rank, score in zip(pids, ranks, scores):
         assert 0 <= pid < len(metadata)
@@ -100,6 +107,56 @@ def save_trec_results(all_results, output_path, run_id, id_field="publication_id
                 writer.writerow([query_id, "Q0", result[id_field], 
                                 result["rank"], result["score"], run_id])
 
+def adaptive_search(
+    searcher,
+    query,
+    metadata,
+    k=5,
+    candidate_k=50,
+    max_candidate_k=500
+):
+    if not 0 < k <= candidate_k <= max_candidate_k:
+        raise ValueError("Invalid candidate retrieval parameters")
+
+    current_k = candidate_k
+
+    while True:
+        passage_ids, ranks, scores = searcher.search(
+            query,
+            k=current_k
+        )
+
+        unique_publications = set()
+
+        for passage_id in passage_ids:
+            publication_id = metadata[int(passage_id)][
+                "publication_id"
+            ]
+
+            unique_publications.add(publication_id)
+
+        # Enough distinct publications were retrieved
+        if len(unique_publications) >= k:
+            return passage_ids, ranks, scores
+
+        # Prevent an infinite retrieval loop
+        if current_k >= max_candidate_k:
+            raise ValueError(
+                f"Only {len(unique_publications)} unique "
+                f"publications retrieved after searching "
+                f"{current_k} candidate passages."
+            )
+
+        previous_k = current_k
+        current_k = min(current_k * 2, max_candidate_k)
+
+        # print(
+        #     f"Adaptive retrieval: "
+        #     f"{len(unique_publications)} unique publications "
+        #     f"from {previous_k} candidates. "
+        #     f"Increasing candidate depth to {current_k}."
+        # )
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Perform search using ColBERT")
     
@@ -110,6 +167,7 @@ if __name__ == "__main__":
     parser.add_argument("--k", type=int, default=5, help="Number of returned paragraphs/papers")
     parser.add_argument("--query_maxlen", type=int, default=64, help="Max length of a query")
     parser.add_argument("--sample_size", type=int, default=None, help="Number of queries to search for testing")
+    parser.add_argument("--output_path", default="Retrieval Results/en_dev_colbert.tsv", help="Output path for results")
     
     args = parser.parse_args()
     assert(args.candidate_k > args.k), "Candidate_k must be greater than K"
